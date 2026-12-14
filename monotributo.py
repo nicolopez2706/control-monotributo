@@ -15,6 +15,7 @@ import ssl
 import sys
 import tempfile
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime
 from email.message import EmailMessage
@@ -499,6 +500,30 @@ def _enviar_smtp(msg, servidor, puerto, usuario, clave):
     return "; ".join(errores)
 
 
+def _enviar_webhook(url, token, asunto, texto):
+    """Manda el aviso a un Apps Script de Google (corre dentro de la cuenta de la empresa y envía el mail).
+    Devuelve None si salió bien o un texto con el motivo del fallo."""
+    datos = json.dumps({"token": token, "asunto": asunto, "texto": texto}).encode("utf-8")
+    error = ""
+    for intento in (1, 2):
+        try:
+            req = urllib.request.Request(url, data=datos, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=60) as r:
+                cuerpo = r.read().decode("utf-8", "replace")
+            try:
+                resp = json.loads(cuerpo)
+            except ValueError:
+                return ("el Apps Script no devolvió la respuesta esperada (¿la URL es la de la 'aplicación web' y el acceso "
+                        "es 'Cualquier persona'?). Respuesta: " + cuerpo[:150].replace("\n", " "))
+            if resp.get("ok"):
+                return None
+            return "el Apps Script respondió: " + str(resp.get("error", resp))
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+            time.sleep(3)
+    return error
+
+
 def enviar_avisos(cfg, estados):
     m = cfg["mail"]
     if str(m.get("activar", "no")).strip().lower() not in ("si", "sí", "yes", "true", "1"):
@@ -512,7 +537,14 @@ def enviar_avisos(cfg, estados):
         puerto = int(str(m.get("puerto", "587")).strip() or 587)
     except ValueError:
         puerto = 587
-    if not (usuario and clave and destinos):
+    url_web = (os.environ.get("APPS_SCRIPT_URL") or m.get("apps_script_url", "")).strip()
+    token_web = (os.environ.get("APPS_SCRIPT_TOKEN") or m.get("apps_script_token", "")).strip()
+    if url_web:
+        if not token_web:
+            log("Avisos por mail: falta el secret APPS_SCRIPT_TOKEN.")
+            print("::warning title=Mail no enviado::Falta el secret APPS_SCRIPT_TOKEN")
+            return
+    elif not (usuario and clave and destinos):
         faltan = [n for n, v in (("SMTP_USUARIO", usuario), ("SMTP_CLAVE", clave), ("SMTP_DESTINATARIOS", destinos)) if not v]
         log("Avisos por mail activados pero faltan: " + ", ".join(faltan) + ".")
         print("::warning title=Mail no enviado::Faltan secrets: " + ", ".join(faltan))
@@ -531,7 +563,11 @@ def enviar_avisos(cfg, estados):
         msg["Subject"] = f"Monotributo: {len(nuevos)} trabajador(es) en alerta o excedidos"
         msg["From"], msg["To"] = usuario, destinos
         msg.set_content("\n".join(cuerpo))
-        error = _enviar_smtp(msg, servidor, puerto, usuario, clave)
+        if url_web:
+            error = _enviar_webhook(url_web, token_web, msg["Subject"], "\n".join(cuerpo))
+            destinos = "los destinatarios del Apps Script"
+        else:
+            error = _enviar_smtp(msg, servidor, puerto, usuario, clave)
         if error:
             log(f"No se pudo enviar el mail: {error}")
             print(f"::warning title=Mail no enviado::{error}")
