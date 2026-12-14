@@ -2,7 +2,7 @@
 
 **Actualizado:** 14/12/2026 · **Período:** 01/2026 a 12/2026
 
-🟢 En regla: **4** · 🟡 En alerta: **3** · 🔴 Excedidos: **2**
+🟢 En regla: **5** · 🟡 En alerta: **3** · 🔴 Excedidos: **2**
 
 | Estado | Trabajador | Cat. | Facturado | Tope | Uso | Disponible |
 |---|---|:-:|--:|--:|--:|--:|
@@ -15,7 +15,6 @@
 | 🟢 OK | Cristian Gonzales | A | $ 5.840.543,61 | $ 12.009.410,45 | 48.6% | $ 6.168.866,84 |
 | 🟢 OK | Julia Luna | A | $ 3.839.588,28 | $ 12.009.410,45 | 32.0% | $ 8.169.822,17 |
 | 🟢 OK | Sofia Iglesias Miquelarena | A | $ 1.013.688,92 | $ 12.009.410,45 | 8.4% | $ 10.995.721,53 |
-
-⚠️ CUIT con facturas que no están en `datos/trabajadores.csv`: 27-41061315-3
+| 🟢 OK | Milena Zelarayán | A | $ 1.002.517,38 | $ 12.009.410,45 | 8.3% | $ 11.006.893,07 |
 
 _Detalle y gráficos en `Control_Monotributo_SERVELEC.xlsx`._
