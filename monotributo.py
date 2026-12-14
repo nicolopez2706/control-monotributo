@@ -11,8 +11,10 @@ import os
 import re
 import shutil
 import smtplib
+import ssl
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from email.message import EmailMessage
@@ -291,100 +293,71 @@ def _concepto(pagina, lineas):
     return ""
 
 
-def datos_del_texto(pdf):
-    """Lee del texto del PDF el nombre del receptor y el concepto. Si no se puede, devuelve vacío."""
+def _texto_con_espacios(pagina):
+    """Líneas de texto de la página. Si el PDF no trae caracteres de espacio, los reconstruye
+    mirando la separación entre letras (así 'Honorariosprofesionales' vuelve a ser 'Honorarios profesionales')."""
+    lineas = []
     try:
-        pagina = fitz.open(str(pdf))[0]
-        lineas = [l.strip() for l in pagina.get_text("text").splitlines() if l.strip()]
-        receptor = _valor_tras_etiqueta(lineas, r"apellido y nombre\s*/\s*raz[oó]n social")
-        return receptor, _concepto(pagina, lineas)
-    except Exception:
-        return "", ""
-
-def _texto_con_espacios(pagina, rect):
-    """Texto de un recuadro del PDF, reconstruyendo los espacios por la distancia entre letras.
-    (Algunos PDF no traen caracteres de espacio y las palabras salen pegadas.)"""
-    renglones = []
-    for b in pagina.get_text("rawdict", clip=rect).get("blocks", []):
-        for l in b.get("lines", []):
-            partes, fin = [], None
-            for s in l.get("spans", []):
-                tam = s.get("size", 10) or 10
-                for ch in s.get("chars", []):
-                    x0, x1 = ch["bbox"][0], ch["bbox"][2]
-                    if fin is not None and ch["c"] != " " and (x0 - fin) > 0.15 * tam:
-                        partes.append(" ")
-                    partes.append(ch["c"])
-                    fin = x1
-            renglones.append("".join(partes))
-    return " ".join(" ".join(renglones).split())
-
-
-def _arreglar_espacios(pagina, texto):
-    """Si el texto salió pegado (sin espacios), lo vuelve a leer del PDF reconstruyendo los espacios."""
-    if not texto:
-        return texto
-    palabras = texto.split()
-    if not (len(palabras) == 1 and len(texto) >= 12) and not any(len(w) > 20 for w in palabras):
-        return texto
-    try:
-        for r in pagina.search_for(texto)[:1]:
-            nuevo = _texto_con_espacios(pagina, (r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1))
-            if nuevo:
-                return nuevo
+        for bloque in pagina.get_text("rawdict")["blocks"]:
+            for linea in bloque.get("lines", []):
+                texto, prev = "", None
+                for span in linea["spans"]:
+                    for ch in span["chars"]:
+                        c = ch["c"]
+                        if c == " ":
+                            if texto and not texto.endswith(" "):
+                                texto += " "
+                            prev = ch
+                            continue
+                        if prev is not None and prev["c"] != " ":
+                            hueco = ch["bbox"][0] - prev["bbox"][2]
+                            if hueco > 0.18 * (span.get("size") or 10) and not texto.endswith(" "):
+                                texto += " "
+                        texto += c
+                        prev = ch
+                if texto.strip():
+                    lineas.append(texto.strip())
     except Exception:
         pass
+    if not lineas:
+        lineas = [l.strip() for l in pagina.get_text("text").splitlines() if l.strip()]
+    return lineas
+
+
+def _arreglar_espacios(texto, lineas):
+    """Si 'texto' salió pegado (sin espacios), lo busca en las líneas ya reconstruidas y devuelve esa versión."""
+    if not texto or " " in texto or len(texto) < 12:
+        return texto
+    clave = texto.replace(" ", "")
+    for l in lineas:
+        sin = l.replace(" ", "")
+        i = sin.find(clave)
+        if i < 0:
+            continue
+        # recorre la línea contando solo los caracteres que no son espacio
+        cuenta, ini, fin = 0, None, None
+        for pos, c in enumerate(l):
+            if c == " ":
+                continue
+            if cuenta == i:
+                ini = pos
+            cuenta += 1
+            if cuenta == i + len(clave):
+                fin = pos + 1
+                break
+        if ini is not None and fin is not None:
+            return " ".join(l[ini:fin].split())
     return texto
 
 
-def _valor_tras_etiqueta(lineas, patron):
-    for i, l in enumerate(lineas):
-        if re.search(patron, l, re.I):
-            resto = l.split(":", 1)[1].strip() if ":" in l else ""
-            if resto:
-                return " ".join(resto.split())
-            for sig in lineas[i + 1:i + 4]:
-                if not sig.endswith(":") and not re.match(r"(condici|domicilio|cuit|ingresos|fecha)", sig, re.I):
-                    return " ".join(sig.split())
-    return ""
-
-
-def _concepto(pagina, lineas):
-    """Primer renglón del detalle de la factura (por ejemplo 'Honorarios')."""
-    palabras = ("producto", "servicio", "descrip")
-    try:  # 1) tabla del detalle
-        for t in pagina.find_tables().tables:
-            filas = t.extract()
-            for k, fila in enumerate(filas):
-                celdas = [(c or "").strip().lower() for c in fila]
-                cols = [j for j, c in enumerate(celdas) if any(p in c for p in palabras)]
-                if cols:
-                    for f2 in filas[k + 1:]:
-                        v = (f2[cols[0]] or "").strip() if cols[0] < len(f2) else ""
-                        if v:
-                            return " ".join(v.split())
-    except Exception:
-        pass
-    ruido = re.compile(r"^(c[oó]digo|producto\s*/\s*servicio|cantidad|u\.?\s*medida|precio\s*unit\.?|"
-                       r"%\s*bonif\.?|imp\.?\s*bonif\.?|subtotal|unidades?|otras unidades|horas?)$", re.I)
-    for i, l in enumerate(lineas):  # 2) por el texto
-        if re.search(r"producto\s*/\s*servicio", l, re.I):
-            for sig in lineas[i + 1:i + 15]:
-                if re.match(r"(subtotal|importe|total)\s*:", sig, re.I):
-                    break
-                if re.search(r"[A-Za-zÁÉÍÓÚÑáéíóúñ]{3,}", sig) and not ruido.match(sig.strip(": ")):
-                    return " ".join(sig.split())
-    return ""
-
-
 def datos_del_texto(pdf):
     """Lee del texto del PDF el nombre del receptor y el concepto. Si no se puede, devuelve vacío."""
     try:
         pagina = fitz.open(str(pdf))[0]
-        lineas = [l.strip() for l in pagina.get_text("text").splitlines() if l.strip()]
+        lineas = _texto_con_espacios(pagina)
         receptor = _valor_tras_etiqueta(lineas, r"apellido y nombre\s*/\s*raz[oó]n social")
-        concepto = _concepto(pagina, lineas)
-        return _arreglar_espacios(pagina, receptor), _arreglar_espacios(pagina, concepto)
+        concepto = _arreglar_espacios(_concepto(pagina, lineas), lineas)
+        return _arreglar_espacios(receptor, lineas), concepto
     except Exception:
         return "", ""
 
@@ -489,17 +462,65 @@ def mostrar(estados):
     print("=" * 78)
 
 
+def _enviar_smtp(msg, servidor, puerto, usuario, clave):
+    """Prueba primero el puerto configurado (587 con STARTTLS) y después el 465 (SSL), con un reintento
+    por vía. Devuelve None si salió bien o un texto con el motivo del fallo."""
+    vias = [(puerto, puerto == 465)]
+    otra = 465 if puerto != 465 else 587
+    vias.append((otra, otra == 465))
+    errores = []
+    for pto, ssl_directo in vias:
+        for intento in (1, 2):
+            etapa = "conectar"
+            try:
+                if ssl_directo:
+                    s = smtplib.SMTP_SSL(servidor, pto, timeout=30, context=ssl.create_default_context())
+                else:
+                    s = smtplib.SMTP(servidor, pto, timeout=30)
+                with s:
+                    s.ehlo()
+                    if not ssl_directo:
+                        etapa = "STARTTLS"
+                        s.starttls(context=ssl.create_default_context())
+                        s.ehlo()
+                    etapa = "iniciar sesión"
+                    s.login(usuario, clave)
+                    etapa = "enviar"
+                    s.send_message(msg)
+                return None
+            except smtplib.SMTPAuthenticationError as e:
+                # la clave o el usuario están mal: reintentar por otra vía no sirve
+                return (f"Gmail rechazó el usuario o la clave ({e.smtp_code}). Hace falta una 'contraseña de aplicación' "
+                        f"de {usuario} (16 letras, sin espacios) cargada en el secret SMTP_CLAVE, y SMTP_USUARIO "
+                        f"tiene que ser esa misma cuenta.")
+            except Exception as e:
+                errores.append(f"puerto {pto}, al {etapa}: {type(e).__name__}: {e}")
+                time.sleep(3)
+    return "; ".join(errores)
+
+
 def enviar_avisos(cfg, estados):
     m = cfg["mail"]
     if str(m.get("activar", "no")).strip().lower() not in ("si", "sí", "yes", "true", "1"):
         return
-    usuario = os.environ.get("SMTP_USUARIO") or m.get("usuario", "")
-    clave = os.environ.get("SMTP_CLAVE") or m.get("clave", "")
-    destinos = os.environ.get("SMTP_DESTINATARIOS") or m.get("destinatarios", "")
+    usuario = (os.environ.get("SMTP_USUARIO") or m.get("usuario", "")).strip()
+    # las contraseñas de aplicación de Google se muestran con espacios (o con espacios "duros" al copiar): se sacan
+    clave = re.sub(r"\s+", "", os.environ.get("SMTP_CLAVE") or m.get("clave", ""))
+    destinos = ", ".join(d.strip() for d in re.split(r"[,;\s]+", os.environ.get("SMTP_DESTINATARIOS") or m.get("destinatarios", "")) if d.strip())
+    servidor = (m.get("servidor", "") or "").strip() or "smtp.gmail.com"
+    try:
+        puerto = int(str(m.get("puerto", "587")).strip() or 587)
+    except ValueError:
+        puerto = 587
     if not (usuario and clave and destinos):
-        log("Avisos por mail activados pero faltan usuario, clave o destinatarios.")
+        faltan = [n for n, v in (("SMTP_USUARIO", usuario), ("SMTP_CLAVE", clave), ("SMTP_DESTINATARIOS", destinos)) if not v]
+        log("Avisos por mail activados pero faltan: " + ", ".join(faltan) + ".")
+        print("::warning title=Mail no enviado::Faltan secrets: " + ", ".join(faltan))
         return
-    previo = json.loads(ESTADO.read_text(encoding="utf-8")) if ESTADO.exists() else {}
+    try:
+        previo = json.loads(ESTADO.read_text(encoding="utf-8")) if ESTADO.exists() else {}
+    except Exception:
+        previo = {}
     nuevos = [x for x in estados if RANGO[x["estado"]] > RANGO.get(previo.get(str(x["cuit"]), "OK"), 0)]
     if nuevos:
         cuerpo = ["Cambios detectados en el control de monotributo:\n"]
@@ -510,15 +531,12 @@ def enviar_avisos(cfg, estados):
         msg["Subject"] = f"Monotributo: {len(nuevos)} trabajador(es) en alerta o excedidos"
         msg["From"], msg["To"] = usuario, destinos
         msg.set_content("\n".join(cuerpo))
-        try:
-            with smtplib.SMTP(m.get("servidor", "smtp.gmail.com"), int(m.get("puerto", "587"))) as s:
-                s.starttls()
-                s.login(usuario, clave)
-                s.send_message(msg)
-            log(f"Mail de aviso enviado ({len(nuevos)} trabajador/es).")
-        except Exception as e:
-            log(f"No se pudo enviar el mail: {e}")
-            return
+        error = _enviar_smtp(msg, servidor, puerto, usuario, clave)
+        if error:
+            log(f"No se pudo enviar el mail: {error}")
+            print(f"::warning title=Mail no enviado::{error}")
+            return  # no se guarda el estado: en la próxima ejecución se vuelve a intentar
+        log(f"Mail de aviso enviado a {destinos} ({len(nuevos)} trabajador/es).")
     # el estado guardado baja si mejora (así vuelve a avisar si empeora de nuevo)
     ESTADO.write_text(json.dumps({str(x["cuit"]): x["estado"] for x in estados}), encoding="utf-8")
 
