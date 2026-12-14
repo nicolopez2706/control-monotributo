@@ -32,6 +32,8 @@ jobs:
           SMTP_USUARIO: ${{ secrets.SMTP_USUARIO }}
           SMTP_CLAVE: ${{ secrets.SMTP_CLAVE }}
           SMTP_DESTINATARIOS: ${{ secrets.SMTP_DESTINATARIOS }}
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
         run: python monotributo.py
 
       - name: Guardar resultados en el repositorio
