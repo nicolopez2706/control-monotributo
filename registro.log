@@ -41,3 +41,5 @@
 2026-12-14 12:49:22  No se pudo enviar el mail: puerto 587, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 587, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 465, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 465, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed
 2026-12-14 13:02:38  Excel actualizado en la carpeta de Drive.
 2026-12-14 13:02:45  No se pudo enviar el mail: HTTPError: HTTP Error 401: Unauthorized
+2026-12-14 13:10:53  Excel actualizado en la carpeta de Drive.
+2026-12-14 13:10:54  Mail de aviso enviado a cobranzas@servelec.com.ar, contaduria@servelec.com.ar, nicolasrossi@servelec.com.ar (5 trabajador/es).
