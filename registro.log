@@ -39,3 +39,5 @@
 2026-12-14 12:34:00  No se pudo enviar el mail: Connection unexpectedly closed
 2026-12-14 12:49:09  Excel actualizado en la carpeta de Drive.
 2026-12-14 12:49:22  No se pudo enviar el mail: puerto 587, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 587, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 465, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed; puerto 465, al iniciar sesión: SMTPServerDisconnected: Connection unexpectedly closed
+2026-12-14 13:02:38  Excel actualizado en la carpeta de Drive.
+2026-12-14 13:02:45  No se pudo enviar el mail: HTTPError: HTTP Error 401: Unauthorized
